@@ -24,12 +24,14 @@ data class CallBlockerUiState(
   val prefixInput: String = "",
   val inputError: String? = null,
   val feedbackMessage: String? = null,
-  val blockedPrefixes: List<String> = emptyList(),
+  val blockedPrefixes: List<BlockedPrefix> = emptyList(),
   val blockedLogs: List<BlockedCallLog> = emptyList(),
   val totalBlockedCount: Int = 0,
   val isCallScreeningRoleHeld: Boolean = false,
   val isCallScreeningRoleAvailable: Boolean = true,
   val isIgnoringBatteryOptimizations: Boolean = false,
+  val testNumberInput: String = "",
+  val testEvaluation: MatchEvaluation? = null,
 )
 
 class CallBlockerViewModel(application: Application) : AndroidViewModel(application) {
@@ -44,10 +46,17 @@ class CallBlockerViewModel(application: Application) : AndroidViewModel(applicat
     viewModelScope.launch {
       storage.observeSnapshot().collect { snapshot ->
         _uiState.update { state ->
+          val updatedEval =
+            if (state.testNumberInput.isNotBlank()) {
+              storage.evaluateNumber(state.testNumberInput)
+            } else {
+              null
+            }
           state.copy(
             blockedPrefixes = snapshot.prefixes,
             blockedLogs = snapshot.logs,
             totalBlockedCount = snapshot.totalBlockedCount,
+            testEvaluation = updatedEval,
           )
         }
       }
@@ -63,6 +72,14 @@ class CallBlockerViewModel(application: Application) : AndroidViewModel(applicat
     _uiState.update { it.copy(prefixInput = filtered, inputError = null) }
   }
 
+  fun onTestNumberInputChanged(value: String) {
+    val filtered = value.filter { it.isDigit() || it == '+' || it == ' ' || it == '-' }
+    val evaluation = if (filtered.isNotBlank()) storage.evaluateNumber(filtered) else null
+    _uiState.update {
+      it.copy(testNumberInput = filtered, testEvaluation = evaluation)
+    }
+  }
+
   fun addPrefixFromInput() {
     addPrefix(_uiState.value.prefixInput, clearInputOnSuccess = true)
   }
@@ -74,7 +91,7 @@ class CallBlockerViewModel(application: Application) : AndroidViewModel(applicat
           state.copy(
             prefixInput = if (clearInputOnSuccess) "" else state.prefixInput,
             inputError = null,
-            feedbackMessage = "Đã thêm đầu số ${result.prefix}",
+            feedbackMessage = "Đã thêm & bật chặn đầu số ${result.prefix}",
           )
         }
       }
@@ -85,6 +102,12 @@ class CallBlockerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(inputError = result.message) }
       }
     }
+  }
+
+  fun togglePrefix(prefix: String, enabled: Boolean) {
+    storage.setPrefixEnabled(prefix, enabled)
+    val statusText = if (enabled) "Đã bật chặn đầu số $prefix" else "Đã tạm tắt đầu số $prefix"
+    _uiState.update { it.copy(feedbackMessage = statusText) }
   }
 
   fun removePrefix(prefix: String) {

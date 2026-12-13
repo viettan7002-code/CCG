@@ -22,20 +22,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.BatterySaver
 import androidx.compose.material.icons.rounded.Block
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.PhoneDisabled
+import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -43,6 +39,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -55,18 +53,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.BlockedCallLog
+import com.example.BlockedPrefix
 import com.example.CallBlockerUiState
-import com.example.R
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LiquidGlassColors
 
-private val suggestedPrefixes = listOf("024", "0288", "059", "1900", "028")
+private val suggestedPrefixes = listOf("024", "0288", "059", "1900", "+855")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,10 +75,14 @@ fun PrefixesTabScreen(
   onPrefixInputChanged: (String) -> Unit,
   onAddPrefix: () -> Unit,
   onQuickAddPrefix: (String) -> Unit,
+  onTogglePrefix: (String, Boolean) -> Unit,
   onRemovePrefix: (String) -> Unit,
+  onTestNumberChanged: (String) -> Unit,
   onRequestCallScreeningRole: () -> Unit,
   bottomContentPadding: PaddingValues,
 ) {
+  val enabledCount = uiState.blockedPrefixes.count { it.isEnabled }
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding =
@@ -128,7 +132,7 @@ fun PrefixesTabScreen(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                   text =
-                    "Cần đặt Chặn Đầu Số làm ứng dụng ID người gọi & chống làm phiền mặc định để chặn trước khi đổ chuông.",
+                    "Hệ điều hành CHỈ gọi bộ lọc khi bạn chọn Chặn Đầu Số làm ứng dụng ID người gọi & chống làm phiền mặc định.",
                   style = MaterialTheme.typography.bodyMedium,
                   color = LiquidGlassColors.TextSecondary,
                 )
@@ -171,7 +175,7 @@ fun PrefixesTabScreen(
                 color = LiquidGlassColors.TextPrimary,
               )
               Text(
-                text = "Tự động quy đổi +84 / 84 về 0 trước khi khớp đầu số.",
+                text = "Tự động chuẩn hóa +84 / 84 về 0 & hỗ trợ đầu số quốc tế (+...).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = LiquidGlassColors.TextSecondary,
               )
@@ -194,7 +198,7 @@ fun PrefixesTabScreen(
             color = LiquidGlassColors.TextPrimary,
           )
           Text(
-            text = "Ví dụ: 024, 0288, 059 hoặc +8424 (hệ thống tự chuẩn hóa về 0).",
+            text = "Hỗ trợ 024, 0288, 1900, +8424 hoặc đầu số quốc tế như +855.",
             style = MaterialTheme.typography.bodyMedium,
             color = LiquidGlassColors.TextSecondary,
           )
@@ -202,7 +206,7 @@ fun PrefixesTabScreen(
           LiquidGlassInputField(
             value = uiState.prefixInput,
             onValueChange = onPrefixInputChanged,
-            placeholder = "Nhập đầu số (vd: 024, 0288...)",
+            placeholder = "Nhập đầu số (vd: 024, 0288, +855...)",
             onSubmit = onAddPrefix,
             isError = uiState.inputError != null,
             modifier = Modifier.testTag("prefix_input_field"),
@@ -238,7 +242,7 @@ fun PrefixesTabScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             suggestedPrefixes.forEach { sample ->
-              val alreadyAdded = uiState.blockedPrefixes.contains(sample)
+              val alreadyAdded = uiState.blockedPrefixes.any { it.prefix == sample }
               Box(
                 contentAlignment = Alignment.Center,
                 modifier =
@@ -280,14 +284,16 @@ fun PrefixesTabScreen(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = "Đầu số đang chặn (${uiState.blockedPrefixes.size})",
+          text = "Danh sách đầu số ($enabledCount/${uiState.blockedPrefixes.size} đang bật)",
           style = MaterialTheme.typography.titleMedium,
           color = LiquidGlassColors.TextPrimary,
         )
         if (uiState.blockedPrefixes.isNotEmpty()) {
           GlassStatusBadge(
-            text = "Khớp theo tiền tố",
-            color = LiquidGlassColors.AccentCyan,
+            text = if (enabledCount > 0) "Đang lọc" else "Tất cả đang tắt",
+            color =
+              if (enabledCount > 0) LiquidGlassColors.AccentCyan
+              else LiquidGlassColors.StatusWarning,
           )
         }
       }
@@ -325,74 +331,218 @@ fun PrefixesTabScreen(
         }
       }
     } else {
-      items(items = uiState.blockedPrefixes, key = { it }) { prefix ->
-        LiquidGlassCard(
-          contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-          modifier = Modifier.fillMaxWidth().testTag("prefix_item_$prefix"),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Box(
-                contentAlignment = Alignment.Center,
-                modifier =
-                  Modifier.size(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                      Brush.linearGradient(
-                        listOf(
-                          LiquidGlassColors.AccentCyan.copy(alpha = 0.25f),
-                          LiquidGlassColors.AccentViolet.copy(alpha = 0.25f),
-                        )
-                      )
+      items(items = uiState.blockedPrefixes, key = { it.prefix }) { item ->
+        BlockedPrefixRow(
+          item = item,
+          onToggle = { enabled -> onTogglePrefix(item.prefix, enabled) },
+          onRemove = { onRemovePrefix(item.prefix) },
+        )
+      }
+    }
+
+    item(key = "rule_tester_card") {
+      RuleTesterCard(
+        uiState = uiState,
+        onTestNumberChanged = onTestNumberChanged,
+      )
+    }
+  }
+}
+
+@Composable
+private fun BlockedPrefixRow(
+  item: BlockedPrefix,
+  onToggle: (Boolean) -> Unit,
+  onRemove: () -> Unit,
+) {
+  LiquidGlassCard(
+    accentGlow = if (item.isEnabled) LiquidGlassColors.AccentCyan else null,
+    tintColor =
+      if (item.isEnabled) LiquidGlassColors.GlassFill else LiquidGlassColors.GlassFillSubtle,
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    modifier = Modifier.fillMaxWidth().testTag("prefix_item_${item.prefix}"),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        modifier = Modifier.weight(1f).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier =
+            Modifier.size(40.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(
+                if (item.isEnabled) {
+                  Brush.linearGradient(
+                    listOf(
+                      LiquidGlassColors.AccentCyan.copy(alpha = 0.25f),
+                      LiquidGlassColors.AccentViolet.copy(alpha = 0.25f),
                     )
-                    .border(
-                      1.dp,
-                      LiquidGlassColors.GlassBorderTop,
-                      RoundedCornerShape(14.dp),
-                    ),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.PhoneDisabled,
-                  contentDescription = null,
-                  tint = LiquidGlassColors.AccentCyan,
-                  modifier = Modifier.size(20.dp),
-                )
-              }
-
-              Column {
-                Text(
-                  text = "$prefix*",
-                  fontFamily = JetBrainsMonoFontFamily,
-                  fontWeight = FontWeight.Bold,
-                  style = MaterialTheme.typography.titleLarge,
-                  color = LiquidGlassColors.TextPrimary,
-                )
-                Text(
-                  text = "Chặn mọi số bắt đầu bằng $prefix",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = LiquidGlassColors.TextSecondary,
-                )
-              }
-            }
-
-            IconButton(
-              onClick = { onRemovePrefix(prefix) },
-              modifier =
-                Modifier.minimumInteractiveComponentSize().testTag("delete_prefix_$prefix"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.DeleteOutline,
-                contentDescription = "Xóa đầu số $prefix",
-                tint = LiquidGlassColors.StatusDanger,
+                  )
+                } else {
+                  Brush.linearGradient(
+                    listOf(
+                      LiquidGlassColors.GlassFillSubtle,
+                      LiquidGlassColors.GlassFillSubtle,
+                    )
+                  )
+                }
               )
-            }
+              .border(
+                1.dp,
+                if (item.isEnabled) LiquidGlassColors.GlassBorderTop
+                else LiquidGlassColors.GlassBorderBottom,
+                RoundedCornerShape(14.dp),
+              ),
+        ) {
+          Icon(
+            imageVector =
+              if (item.isEnabled) Icons.Rounded.PhoneDisabled
+              else Icons.Rounded.PauseCircleOutline,
+            contentDescription = null,
+            tint =
+              if (item.isEnabled) LiquidGlassColors.AccentCyan
+              else LiquidGlassColors.TextMuted,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "${item.prefix}*",
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleLarge,
+            color =
+              if (item.isEnabled) LiquidGlassColors.TextPrimary
+              else LiquidGlassColors.TextMuted,
+          )
+          Text(
+            text =
+              if (item.isEnabled) "Đang bật chặn mọi số bắt đầu bằng ${item.prefix}"
+              else "Đang tạm tắt — cho phép cuộc gọi đi qua",
+            style = MaterialTheme.typography.bodyMedium,
+            color =
+              if (item.isEnabled) LiquidGlassColors.TextSecondary
+              else LiquidGlassColors.TextMuted,
+          )
+        }
+      }
+
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        Switch(
+          checked = item.isEnabled,
+          onCheckedChange = onToggle,
+          colors =
+            SwitchDefaults.colors(
+              checkedThumbColor = LiquidGlassColors.DeepIndigoBase,
+              checkedTrackColor = LiquidGlassColors.AccentCyan,
+              uncheckedThumbColor = LiquidGlassColors.TextSecondary,
+              uncheckedTrackColor = LiquidGlassColors.GlassFillElevated,
+              uncheckedBorderColor = LiquidGlassColors.GlassBorderTop,
+            ),
+          modifier =
+            Modifier.minimumInteractiveComponentSize()
+              .semantics {
+                contentDescription =
+                  if (item.isEnabled) "Tắt chặn đầu số ${item.prefix}"
+                  else "Bật chặn đầu số ${item.prefix}"
+              }
+              .testTag("toggle_prefix_${item.prefix}"),
+        )
+
+        IconButton(
+          onClick = onRemove,
+          modifier =
+            Modifier.minimumInteractiveComponentSize().testTag("delete_prefix_${item.prefix}"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.DeleteOutline,
+            contentDescription = "Xóa đầu số ${item.prefix}",
+            tint = LiquidGlassColors.StatusDanger,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RuleTesterCard(
+  uiState: CallBlockerUiState,
+  onTestNumberChanged: (String) -> Unit,
+) {
+  LiquidGlassCard(
+    accentGlow = LiquidGlassColors.AccentViolet,
+    modifier = Modifier.fillMaxWidth().testTag("rule_tester_card"),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Science,
+          contentDescription = null,
+          tint = LiquidGlassColors.AccentViolet,
+        )
+        Text(
+          text = "Kiểm tra nhanh quy tắc chặn",
+          style = MaterialTheme.typography.titleMedium,
+          color = LiquidGlassColors.TextPrimary,
+        )
+      }
+      Text(
+        text = "Nhập thử số điện thoại (vd: +842473009999 hoặc +855123456) để kiểm tra bộ lọc thực tế sẽ xử lý thế nào.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = LiquidGlassColors.TextSecondary,
+      )
+
+      LiquidGlassInputField(
+        value = uiState.testNumberInput,
+        onValueChange = onTestNumberChanged,
+        placeholder = "Nhập số gọi đến cần kiểm tra...",
+        onSubmit = {},
+        modifier = Modifier.testTag("test_number_input_field"),
+      )
+
+      val eval = uiState.testEvaluation
+      if (eval != null && eval.normalizedNumber.isNotEmpty()) {
+        val (badgeText, badgeColor) =
+          when {
+            eval.activeMatch != null ->
+              "SẼ CHẶN • Khớp đầu số ${eval.activeMatch}" to LiquidGlassColors.StatusDanger
+            eval.pausedMatch != null ->
+              "ĐANG TẠM TẮT • Đầu số ${eval.pausedMatch} đang tắt" to
+                LiquidGlassColors.StatusWarning
+            else ->
+              "CHO PHÉP • Không khớp đầu số đang bật nào" to LiquidGlassColors.StatusSuccess
+          }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Số sau chuẩn hóa: ${eval.normalizedNumber}",
+            fontFamily = JetBrainsMonoFontFamily,
+            style = MaterialTheme.typography.labelSmall,
+            color = LiquidGlassColors.TextSecondary,
+          )
+          GlassStatusBadge(text = badgeText, color = badgeColor)
+          if (eval.activeMatch != null && !uiState.isCallScreeningRoleHeld) {
+            Text(
+              text =
+                "Lưu ý: Quy tắc đã khớp, nhưng bạn cần cấp quyền Sàng lọc cuộc gọi ở thẻ trên cùng để Android thực thi chặn cuộc gọi thật.",
+              style = MaterialTheme.typography.labelSmall,
+              color = LiquidGlassColors.StatusWarning,
+            )
           }
         }
       }
@@ -542,7 +692,7 @@ fun HistoryTabScreen(
             )
             Text(
               text =
-                "Khi có cuộc gọi đến khớp đầu số chặn, số điện thoại, đầu số khớp và thời điểm sẽ được ghi lại tại đây.",
+                "Khi có cuộc gọi đến khớp đầu số đang bật, số điện thoại, đầu số khớp và thời điểm sẽ được ghi lại tại đây.",
               style = MaterialTheme.typography.bodyMedium,
               color = LiquidGlassColors.TextSecondary,
               textAlign = TextAlign.Center,
@@ -598,173 +748,6 @@ private fun BlockedCallLogRow(log: BlockedCallLog) {
         text = "Khớp ${log.matchedPrefix}",
         color = LiquidGlassColors.StatusDanger,
       )
-    }
-  }
-}
-
-@Composable
-fun SystemTabScreen(
-  uiState: CallBlockerUiState,
-  onRequestIgnoreBatteryOptimizations: () -> Unit,
-  onOpenAppInfo: () -> Unit,
-  bottomContentPadding: PaddingValues,
-) {
-  Column(
-    modifier =
-      Modifier.fillMaxSize()
-        .verticalScroll(rememberScrollState())
-        .padding(
-          start = 16.dp,
-          end = 16.dp,
-          top = 12.dp,
-          bottom = bottomContentPadding.calculateBottomPadding() + 16.dp,
-        ),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
-  ) {
-    LiquidGlassCard(
-      accentGlow =
-        if (uiState.isIgnoringBatteryOptimizations) LiquidGlassColors.StatusSuccess
-        else LiquidGlassColors.StatusWarning,
-      modifier = Modifier.fillMaxWidth().testTag("battery_status_card"),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Icon(
-            imageVector =
-              if (uiState.isIgnoringBatteryOptimizations) Icons.Rounded.CheckCircle
-              else Icons.Rounded.BatterySaver,
-            contentDescription = "Trạng thái tối ưu hóa pin",
-            tint =
-              if (uiState.isIgnoringBatteryOptimizations) LiquidGlassColors.StatusSuccess
-              else LiquidGlassColors.StatusWarning,
-            modifier = Modifier.size(30.dp),
-          )
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Tối ưu hóa pin hệ thống",
-              style = MaterialTheme.typography.titleMedium,
-              color = LiquidGlassColors.TextPrimary,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-              text =
-                if (uiState.isIgnoringBatteryOptimizations)
-                  "Đã bỏ qua tối ưu hóa pin (Không bị giới hạn nền)"
-                else "Đang áp dụng giới hạn pin mặc định của Android",
-              style = MaterialTheme.typography.bodyMedium,
-              color = LiquidGlassColors.TextSecondary,
-            )
-          }
-        }
-
-        GlassStatusBadge(
-          text =
-            if (uiState.isIgnoringBatteryOptimizations) "Trạng thái: Không hạn chế"
-            else "Trạng thái: Đang tối ưu hóa",
-          color =
-            if (uiState.isIgnoringBatteryOptimizations) LiquidGlassColors.StatusSuccess
-            else LiquidGlassColors.StatusWarning,
-        )
-
-        if (!uiState.isIgnoringBatteryOptimizations) {
-          LiquidPrimaryButton(
-            text = "Yêu cầu bỏ qua tối ưu hóa pin",
-            icon = Icons.Rounded.BatterySaver,
-            onClick = onRequestIgnoreBatteryOptimizations,
-            modifier = Modifier.fillMaxWidth().testTag("request_battery_opt_button"),
-          )
-        } else {
-          LiquidGlassOutlineButton(
-            text = "Kiểm tra lại cài đặt tối ưu hóa pin",
-            icon = Icons.Rounded.BatterySaver,
-            accentColor = LiquidGlassColors.StatusSuccess,
-            onClick = onRequestIgnoreBatteryOptimizations,
-            modifier = Modifier.fillMaxWidth().testTag("recheck_battery_opt_button"),
-          )
-        }
-      }
-    }
-
-    LiquidGlassCard(
-      accentGlow = LiquidGlassColors.AccentCyan,
-      modifier = Modifier.fillMaxWidth().testTag("architecture_info_card"),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Memory,
-            contentDescription = "Kiến trúc tiết kiệm pin Android 14",
-            tint = LiquidGlassColors.AccentCyan,
-          )
-          Text(
-            text = "Kiến trúc 0% pin nền trên Android 14",
-            style = MaterialTheme.typography.titleMedium,
-            color = LiquidGlassColors.TextPrimary,
-          )
-        }
-        Text(
-          text =
-            "Ứng dụng sử dụng dịch vụ hệ thống CallScreeningService do Android Telecom quản lý trực tiếp. Tiến trình không chạy ngầm liên tục, không giữ wakelock và không dùng Foreground Service — hệ điều hành chỉ đánh thức dịch vụ trong vài mili-giây khi có cuộc gọi đến để đối chiếu đầu số.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = LiquidGlassColors.TextSecondary,
-        )
-        Text(
-          text =
-            "Nhờ vậy, mức tiêu thụ pin thực tế gần như bằng 0% suốt cả ngày trong khi vẫn phản hồi tức thì trước khi chuông kịp reo.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = LiquidGlassColors.TextSecondary,
-        )
-      }
-    }
-
-    LiquidGlassCard(
-      accentGlow = LiquidGlassColors.AccentViolet,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-          text = "Thông số sử dụng pin thực tế (%)",
-          style = MaterialTheme.typography.titleMedium,
-          color = LiquidGlassColors.TextPrimary,
-        )
-        Text(
-          text =
-            "Mở trực tiếp màn hình Thông tin ứng dụng của hệ thống Android (Mục Pin / Battery) để xem chính xác % pin tiêu thụ thực tế.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = LiquidGlassColors.TextSecondary,
-        )
-        LiquidGlassOutlineButton(
-          text = "Mở Thông tin ứng dụng (Xem % Pin)",
-          icon = Icons.Rounded.OpenInNew,
-          accentColor = LiquidGlassColors.AccentCyan,
-          onClick = onOpenAppInfo,
-          modifier = Modifier.fillMaxWidth().testTag("open_app_info_button"),
-        )
-      }
-    }
-
-    LiquidGlassCard(
-      contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-      modifier = Modifier.fillMaxWidth().testTag("developer_credit_card"),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Text(
-          text = stringResource(R.string.developer_credit),
-          style = MaterialTheme.typography.labelLarge,
-          color = LiquidGlassColors.AccentCyan,
-          textAlign = TextAlign.Center,
-        )
-      }
     }
   }
 }

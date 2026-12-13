@@ -164,8 +164,10 @@ fun CallBlockerApp(viewModel: CallBlockerViewModel = viewModel()) {
         contentAlignment = Alignment.TopCenter,
       ) {
         Column(modifier = Modifier.widthIn(max = 600.dp).fillMaxSize()) {
+          val enabledCount = uiState.blockedPrefixes.count { it.isEnabled }
           TopGlassHeader(
-            activePrefixCount = uiState.blockedPrefixes.size,
+            enabledPrefixCount = enabledCount,
+            totalPrefixCount = uiState.blockedPrefixes.size,
             isRoleHeld = uiState.isCallScreeningRoleHeld,
           )
 
@@ -182,7 +184,9 @@ fun CallBlockerApp(viewModel: CallBlockerViewModel = viewModel()) {
                   onPrefixInputChanged = viewModel::onPrefixInputChanged,
                   onAddPrefix = viewModel::addPrefixFromInput,
                   onQuickAddPrefix = { viewModel.addPrefix(it) },
+                  onTogglePrefix = viewModel::togglePrefix,
                   onRemovePrefix = viewModel::removePrefix,
+                  onTestNumberChanged = viewModel::onTestNumberInputChanged,
                   onRequestCallScreeningRole = requestCallScreeningRole,
                   bottomContentPadding = innerPadding,
                 )
@@ -195,6 +199,7 @@ fun CallBlockerApp(viewModel: CallBlockerViewModel = viewModel()) {
               BlockerTab.SYSTEM ->
                 SystemTabScreen(
                   uiState = uiState,
+                  onRequestCallScreeningRole = requestCallScreeningRole,
                   onRequestIgnoreBatteryOptimizations = requestIgnoreBatteryOptimizations,
                   onOpenAppInfo = openAppInfo,
                   bottomContentPadding = innerPadding,
@@ -209,7 +214,8 @@ fun CallBlockerApp(viewModel: CallBlockerViewModel = viewModel()) {
 
 @Composable
 private fun TopGlassHeader(
-  activePrefixCount: Int,
+  enabledPrefixCount: Int,
+  totalPrefixCount: Int,
   isRoleHeld: Boolean,
 ) {
   Row(
@@ -217,14 +223,14 @@ private fun TopGlassHeader(
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Column {
+    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
       Text(
         text = "Chặn Đầu Số",
         style = MaterialTheme.typography.headlineMedium,
         color = LiquidGlassColors.TextPrimary,
       )
       Text(
-        text = "$activePrefixCount đầu số đang kích hoạt",
+        text = "$enabledPrefixCount/$totalPrefixCount đầu số đang bật chặn",
         style = MaterialTheme.typography.bodyMedium,
         color = LiquidGlassColors.TextSecondary,
       )

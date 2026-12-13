@@ -12,6 +12,11 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
+data class BlockedPrefix(
+  val prefix: String,
+  val isEnabled: Boolean = true,
+)
+
 data class BlockedCallLog(
   val id: String,
   val rawNumber: String,
@@ -21,9 +26,15 @@ data class BlockedCallLog(
 )
 
 data class BlockerSnapshot(
-  val prefixes: List<String>,
+  val prefixes: List<BlockedPrefix>,
   val logs: List<BlockedCallLog>,
   val totalBlockedCount: Int,
+)
+
+data class MatchEvaluation(
+  val normalizedNumber: String,
+  val activeMatch: String?,
+  val pausedMatch: String?,
 )
 
 class StorageHelper(context: Context) {
@@ -48,41 +59,66 @@ class StorageHelper(context: Context) {
     awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
   }
 
-  fun getBlockedPrefixes(): List<String> = synchronized(lock) { readPrefixesLocked() }
+  fun getBlockedPrefixes(): List<BlockedPrefix> = synchronized(lock) { readPrefixesLocked() }
 
   fun addPrefix(input: String): AddPrefixResult {
     val cleaned = sanitizePrefixInput(input)
-    if (cleaned.length < 2) {
+    val digitCount = cleaned.count { it.isDigit() }
+    if (digitCount < 2) {
       return AddPrefixResult.Invalid("Đầu số phải có ít nhất 2 chữ số")
     }
-    if (cleaned.length > 12) {
-      return AddPrefixResult.Invalid("Đầu số tối đa 12 chữ số")
+    if (digitCount > 15) {
+      return AddPrefixResult.Invalid("Đầu số tối đa 15 chữ số")
     }
     synchronized(lock) {
       val current = readPrefixesLocked().toMutableList()
-      if (current.contains(cleaned)) {
+      if (current.any { it.prefix == cleaned }) {
         return AddPrefixResult.Duplicate("Đầu số $cleaned đã tồn tại")
       }
-      current.add(0, cleaned)
+      current.add(0, BlockedPrefix(prefix = cleaned, isEnabled = true))
       writePrefixesLocked(current)
       return AddPrefixResult.Success(cleaned)
     }
   }
 
-  fun removePrefix(prefix: String) {
+  fun setPrefixEnabled(prefix: String, enabled: Boolean) {
     synchronized(lock) {
-      val current = readPrefixesLocked().filterNot { it == prefix }
+      val current =
+        readPrefixesLocked().map { item ->
+          if (item.prefix == prefix) item.copy(isEnabled = enabled) else item
+        }
       writePrefixesLocked(current)
     }
   }
 
-  fun findMatchingPrefix(rawPhoneNumber: String): String? {
+  fun removePrefix(prefix: String) {
+    synchronized(lock) {
+      val current = readPrefixesLocked().filterNot { it.prefix == prefix }
+      writePrefixesLocked(current)
+    }
+  }
+
+  fun findMatchingPrefix(rawPhoneNumber: String): String? =
+    evaluateNumber(rawPhoneNumber).activeMatch
+
+  fun evaluateNumber(rawPhoneNumber: String): MatchEvaluation {
     val normalized = normalizeVietnameseNumber(rawPhoneNumber)
-    if (normalized.isEmpty()) return null
-    val prefixes = getBlockedPrefixes()
-    return prefixes
-      .filter { prefix -> prefix.isNotEmpty() && normalized.startsWith(prefix) }
-      .maxByOrNull { it.length }
+    if (normalized.isEmpty()) {
+      return MatchEvaluation(normalizedNumber = "", activeMatch = null, pausedMatch = null)
+    }
+    val allPrefixes = getBlockedPrefixes()
+    val activeMatch = findBestPrefixMatch(normalized, allPrefixes.filter { it.isEnabled })
+    val pausedMatch =
+      if (activeMatch == null) {
+        findBestPrefixMatch(normalized, allPrefixes.filterNot { it.isEnabled })
+      } else {
+        null
+      }
+    return MatchEvaluation(
+      normalizedNumber = normalized,
+      activeMatch = activeMatch,
+      pausedMatch = pausedMatch,
+    )
   }
 
   fun recordBlockedCall(
@@ -115,29 +151,34 @@ class StorageHelper(context: Context) {
   }
 
   fun clearLogs() {
-    synchronized(lock) {
-      prefs.edit().putString(KEY_BLOCKED_LOGS, "[]").apply()
-    }
+    synchronized(lock) { prefs.edit().putString(KEY_BLOCKED_LOGS, "[]").apply() }
   }
 
   fun resetAllStatistics() {
     synchronized(lock) {
-      prefs
-        .edit()
-        .putString(KEY_BLOCKED_LOGS, "[]")
-        .putInt(KEY_TOTAL_BLOCKED, 0)
-        .apply()
+      prefs.edit().putString(KEY_BLOCKED_LOGS, "[]").putInt(KEY_TOTAL_BLOCKED, 0).apply()
     }
   }
 
-  private fun readPrefixesLocked(): List<String> {
+  private fun readPrefixesLocked(): List<BlockedPrefix> {
     val json = prefs.getString(KEY_PREFIXES, null) ?: return emptyList()
     return try {
       val array = JSONArray(json)
       buildList(array.length()) {
         for (i in 0 until array.length()) {
-          val value = array.optString(i, "").trim()
-          if (value.isNotEmpty()) add(value)
+          val obj = array.optJSONObject(i)
+          if (obj != null) {
+            val prefix = obj.optString("prefix", "").trim()
+            val enabled = obj.optBoolean("isEnabled", true)
+            if (prefix.isNotEmpty()) {
+              add(BlockedPrefix(prefix = prefix, isEnabled = enabled))
+            }
+          } else {
+            val legacyPrefix = array.optString(i, "").trim()
+            if (legacyPrefix.isNotEmpty()) {
+              add(BlockedPrefix(prefix = legacyPrefix, isEnabled = true))
+            }
+          }
         }
       }
     } catch (_: Exception) {
@@ -145,9 +186,16 @@ class StorageHelper(context: Context) {
     }
   }
 
-  private fun writePrefixesLocked(prefixes: List<String>) {
+  private fun writePrefixesLocked(prefixes: List<BlockedPrefix>) {
     val array = JSONArray()
-    prefixes.forEach { array.put(it) }
+    prefixes.forEach { item ->
+      val obj =
+        JSONObject().apply {
+          put("prefix", item.prefix)
+          put("isEnabled", item.isEnabled)
+        }
+      array.put(obj)
+    }
     prefs.edit().putString(KEY_PREFIXES, array.toString()).apply()
   }
 
@@ -213,16 +261,49 @@ class StorageHelper(context: Context) {
     private const val MAX_LOG_ENTRIES = 500
     private val lock = Any()
 
+    private fun findBestPrefixMatch(
+      normalized: String,
+      candidates: List<BlockedPrefix>,
+    ): String? {
+      val digitsOnly = normalized.removePrefix("+")
+      val withoutLeadingZero =
+        if (normalized.startsWith("0")) normalized.removePrefix("0") else null
+
+      return candidates
+        .asSequence()
+        .map { it.prefix }
+        .filter { prefix ->
+          if (prefix.isEmpty()) return@filter false
+          when {
+            // Standard exact normalized match (covers 024..., 0288..., +855..., 1900...)
+            normalized.startsWith(prefix) -> true
+            // International call (+855...) matched against prefix entered without '+' (855)
+            normalized.startsWith("+") && !prefix.startsWith("+") && digitsOnly.startsWith(prefix) ->
+              true
+            // Hotline prefixes (e.g., 1900, 1800) arriving with +841900 -> 01900...
+            withoutLeadingZero != null &&
+              !prefix.startsWith("0") &&
+              !prefix.startsWith("+") &&
+              prefix.length >= 4 &&
+              withoutLeadingZero.startsWith(prefix) -> true
+            else -> false
+          }
+        }
+        .maxByOrNull { it.length }
+    }
+
     /**
-     * Normalizes Vietnamese phone numbers before prefix matching:
-     * - Strips spaces, hyphens, parentheses, and "tel:" scheme
+     * Normalizes incoming phone numbers before prefix matching:
+     * - Strips "tel:" scheme, VoLTE/IMS ";..." and "@..." parameters, spaces, and punctuation
      * - Converts "+84..." or "0084..." to "0..."
      * - Converts leading "84..." (9+ digits) to "0..." without altering "084..." prefixes
+     * - Preserves leading "+" for non-Vietnam international numbers (e.g., "+855...")
      */
     fun normalizeVietnameseNumber(raw: String): String {
-      val trimmed = raw.trim().removePrefix("tel:")
+      val cleanBase =
+        raw.trim().removePrefix("tel:").substringBefore(';').substringBefore('@').trim()
       val stripped = buildString {
-        trimmed.forEachIndexed { index, ch ->
+        cleanBase.forEachIndexed { index, ch ->
           if (ch.isDigit() || (ch == '+' && index == 0)) {
             append(ch)
           }
@@ -238,9 +319,29 @@ class StorageHelper(context: Context) {
       }
     }
 
+    /**
+     * Sanitizes a user-entered prefix:
+     * - Converts "+84...", "0084...", or "84..." (3+ digits) to "0..."
+     * - Preserves leading "+" for international prefixes such as "+855" or "+1"
+     */
     fun sanitizePrefixInput(input: String): String {
-      val normalized = normalizeVietnameseNumber(input)
-      return normalized.filter { it.isDigit() }
+      val cleanBase =
+        input.trim().removePrefix("tel:").substringBefore(';').substringBefore('@').trim()
+      val stripped = buildString {
+        cleanBase.forEachIndexed { index, ch ->
+          if (ch.isDigit() || (ch == '+' && index == 0)) {
+            append(ch)
+          }
+        }
+      }
+      if (stripped.isEmpty()) return ""
+
+      return when {
+        stripped.startsWith("+84") -> "0" + stripped.removePrefix("+84")
+        stripped.startsWith("0084") -> "0" + stripped.removePrefix("0084")
+        stripped.startsWith("84") && stripped.length >= 3 -> "0" + stripped.removePrefix("84")
+        else -> stripped
+      }
     }
   }
 }
