@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Chặn Đầu Số</string>
+    <string name="service_description">Dịch vụ sàng lọc và chặn cuộc gọi theo đầu số</string>
+    <string name="developer_credit">Nhà phát triển: Tân Nguyễn</string>
+</resources>

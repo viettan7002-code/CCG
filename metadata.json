@@ -1,0 +1,6 @@
+{
+  "name": "Chặn Đầu Số",
+  "description": "Ứng dụng chặn cuộc gọi rác theo đầu số thời gian thực qua CallScreeningService với giao diện Liquid Glass trên Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
